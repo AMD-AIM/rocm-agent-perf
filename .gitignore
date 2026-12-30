@@ -1,0 +1,31 @@
+# Model weights, caches, and runtime virtual environments
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+.venv/
+venv/
+__pycache__/
+*.pyc
+node_modules/
+
+# Raw large video files (commit keyframes/links or small clips only; keep raw multi-hundred-MB videos external or in ignored local scratch)
+*.mp4
+*.mkv
+*.mov
+*.webm
+!submissions/**/media/*.gif
+
+# Temporary task execution sandboxes and local scratch
+/tmp_workspace/
+/scratch/
+.local/
+.env
+.env.*
+!.env.example
+
+# Editor & local agent session state
+.vscode/
+.idea/
+.DS_Store

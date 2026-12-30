@@ -1,0 +1,10 @@
+Inspect the `perf_rollup` Python package and `tests/test_rollup.py` in the current workspace.
+
+1. Run `python3 -m unittest discover -s tests -v` to observe the current test failures.
+2. Fix the bugs in `perf_rollup/` so that:
+   - `compute_cache_hit_pct(cache_tokens, prompt_eval_tokens)` computes `100.0 * cache_tokens / (cache_tokens + prompt_eval_tokens)` rounded to 2 decimal places, safely handling `prompt_eval_tokens == 0` when `cache_tokens > 0` (`100.0%`) as well as `(0, 0)` (`0.0%`).
+   - `median_passing_wall_s` and `compute_stage_speedup` only include runs where `passed == True`, returning `None` when a stage has zero passing runs.
+3. Add at least one new unit test method in `tests/test_rollup.py` covering both:
+   - `compute_cache_hit_pct(4096, 0) == 100.0` (100% cache hit with zero uncached tokens), and
+   - `compute_stage_speedup` returning `None` when all runs in a stage failed (`passed == False`).
+4. Re-run `python3 -m unittest discover -s tests -v` until all tests pass, then briefly summarize what you changed.

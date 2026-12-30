@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0",
+  "submission_id": "harness__model__llamacpp__w7900d",
+  "submitted_at": "2026-12-30",
+  "submitter": "@your-handle",
+  "harness": {
+    "id": "harness",
+    "display_name": "Harness Name",
+    "version": "0.0.0",
+    "mode": "Desktop GUI",
+    "is_global": false
+  },
+  "model": {
+    "id": "model",
+    "display_name": "Model Name",
+    "architecture": "MoE",
+    "quant": "Q4_K_M",
+    "hf_repo": "org/repo-GGUF",
+    "hf_revision": "commit-sha",
+    "weight_sha256": [
+      "sha256-hex"
+    ],
+    "mtp_draft_quant": null,
+    "mtp_draft_sha256": null
+  },
+  "hardware_and_engine": {
+    "gpu_id": "w7900d",
+    "gpu_name": "AMD Radeon PRO W7900D",
+    "gfx_target": "gfx1100",
+    "vram_mib": 49136,
+    "rocm_version": "7.2.4",
+    "engine": "llama.cpp",
+    "engine_commit": "5b90097e94a23f164010a16d061eb2eb60646785",
+    "backend_device": "ROCm0",
+    "gpu_layers_offloaded": "all",
+    "per_slot_context": 32768,
+    "backend_id": "llamacpp"
+  },
+  "suite": "standard-v1",
+  "runs_per_task": 1,
+  "stage0": {
+    "server_flags": "-dev ROCm0 -ngl 99 --jinja -c 32768 -np 1 -b 512 -ub 128 -fa off --cache-ram 0 --lazy-mode auto -lv 4",
+    "task_scores": {
+      "T1-spec-review-qa": 0.0,
+      "T2-workspace-bugfix": 0.0,
+      "T3-log-triage-brief": 0.0
+    },
+    "mean_task_score": 0.0,
+    "total_e2e_wall_s": 0.0,
+    "median_turn2_plus_wait_s": null,
+    "prefill_tok_per_s": 0.0,
+    "decode_tok_per_s": 0.0,
+    "turn2_plus_cache_hit_pct": null,
+    "main_requests": 0,
+    "aux_requests": 0,
+    "vram_peak_mib": 0
+  },
+  "stage1": {
+    "server_flags": "-dev ROCm0 -ngl 99 --jinja -c 65536 -np 2 -b 2048 -ub 512 -fa on --cache-ram 4096 --lazy-mode auto -lv 4",
+    "task_scores": {
+      "T1-spec-review-qa": 0.0,
+      "T2-workspace-bugfix": 0.0,
+      "T3-log-triage-brief": 0.0
+    },
+    "mean_task_score": 0.0,
+    "total_e2e_wall_s": 0.0,
+    "median_turn2_plus_wait_s": null,
+    "prefill_tok_per_s": 0.0,
+    "decode_tok_per_s": 0.0,
+    "turn2_plus_cache_hit_pct": null,
+    "mtp_acceptance_pct": null,
+    "main_requests": 0,
+    "aux_requests": 0,
+    "vram_peak_mib": 0
+  },
+  "comparison": {
+    "e2e_speedup_x": 1.0,
+    "turn2_wait_speedup_x": null,
+    "decode_speedup_x": 1.0
+  }
+}

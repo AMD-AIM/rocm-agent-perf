@@ -1,0 +1,5 @@
+turn,request_role,slots,cache_ram_mib,fa,ubatch,mtp_max,cache_tokens,prompt_eval_tokens,prompt_ms,ttft_ms,predicted_tokens,decode_ms,wall_s
+1,main,2,4096,on,512,3,0,6200,3100.0,3150.0,420,3000.0,6.15
+1_bg,auto_title,2,4096,on,512,3,0,480,260.0,280.0,18,140.0,0.42
+2,main,2,4096,on,512,3,6200,477,230.0,245.0,510,3642.9,3.89
+3,main,2,4096,on,512,3,6677,180,105.0,120.0,880,6285.7,6.41

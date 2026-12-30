@@ -1,0 +1,8 @@
+We are now connecting a Web Agent Harness that automatically sends an asynchronous background `session-title` LLM request right after Turn 1.
+
+In staging tests, `llama-server` logged:
+`slot 0: cachedprefix evicted by short title prompt (6227 -> 0 tokens); next turn prompt_eval = 3115.5 ms, TTFT = 3207.3 ms.`
+
+Based strictly on the effective profile configurations you derived in Turn 1 and Section 4 (`WG-CACHE-01`):
+1. List the exact profiles (out of the six) that are currently unprotected against this auxiliary-request cache eviction (`parallel_slots < 2` AND `cache_ram_mib < 2048`).
+2. State the two server-flag remedies allowed by `WG-CACHE-01`.

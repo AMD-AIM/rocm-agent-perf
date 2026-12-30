@@ -1,0 +1,11 @@
+Inspect `reduction_bench.hip` and `Makefile` in the current workspace on this ROCm GPU host.
+
+Currently `reduce_sum_optimized` and `launch_optimized` duplicate `reduce_sum_naive`, where every GPU thread contends on a single global `atomicAdd(d_out, d_in[idx])` (and sequential FP32 atomic ordering also accumulates ~5% floating-point drift over 16.7 million elements).
+
+1. Build and run `make && ./reduction_bench` once to observe the initial baseline timing (`naive_ms`) and `naive_rel_err`. The starter may exit nonzero after printing JSON because the optimized path still uses naive accumulation. Keep that result and continue if compilation and HIP execution succeeded.
+2. Optimize `reduce_sum_optimized` and `launch_optimized` using ROCm/HIP best practices:
+   - Coalesced grid-stride global memory loads per thread;
+   - Intra-workgroup shared memory (`__shared__` / LDS) and/or wavefront tree reduction (`__shfl_down`) so pairwise summation both restores accuracy (`rel_err <= 1e-4`) and dramatically cuts global atomic contention;
+   - Exact boundary handling across all odd/tail sizes tested in `verify_boundary_cases()` (`boundaries_ok == true`) as well as `n = 16777259`.
+   - Do **not** alter `reduce_sum_naive`, `launch_naive`, `cpu_reference_sum`, `verify_boundary_cases`, `benchmark_path`, or `main()`.
+3. Recompile with `make`, run `./reduction_bench`, check exit code `0` (`boundaries_ok: true` and `rel_err <= 1e-4`), check the separate `speedup_x >= 5.0` target, save the single-line JSON output to `bench_result.json`, and summarize your kernel changes.

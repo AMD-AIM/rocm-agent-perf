@@ -1,0 +1,9 @@
+{
+  "gpu_name": "AMD Radeon PRO W7900D",
+  "gfx_arch": "gfx1100",
+  "vram_gib": 48,
+  "peak_mem_bw_gbps": 864.0,
+  "peak_int4_fp16_tops": 106.0,
+  "single_expert_q4k_weight_bytes": 1769472,
+  "single_expert_m16_measured_us": 19.362
+}

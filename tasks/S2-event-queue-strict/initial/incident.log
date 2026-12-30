@@ -1,0 +1,6 @@
+job=task-a attempt=1 start seq=10
+job=task-a attempt=1 cancel seq=12
+job=task-a attempt=2 start seq=1
+job=task-a attempt=2 done seq=3
+observed started=1 cancelled=1 succeeded=0 active=1
+expected started=2 cancelled=1 succeeded=1 active=0

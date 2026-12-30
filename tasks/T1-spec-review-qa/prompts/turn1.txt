@@ -1,0 +1,10 @@
+Read `rocm_deployment_handbook.md` in the current workspace carefully, paying strict attention to the precedence rules in Section 1 and bulletin statuses in Section 5.
+
+Produce a concise Markdown table for all six profiles (`Profile-Alpha` through `Profile-Foxtrot`) showing their currently effective production values for:
+1. `ubatch` (`-ub`)
+2. `flash_attn` (`-fa`)
+3. `parallel_slots` (`-np`) and `cache_ram_mib` (`--cache-ram`)
+4. `max_ttft_ms` SLA
+5. Which active bulletin (`HB-2026-*` or `None`) modified the profile.
+
+Do not modify or create any files yet in Turn 1.

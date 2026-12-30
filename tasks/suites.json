@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "default_shared_suite": "standard-v1",
+  "suites": {
+    "standard-v1": {
+      "title": "Standard Cross-Harness Shared Suite v1",
+      "required_for_main_ranking": true,
+      "description": "Realistic office and software-engineering workloads executable across every GUI and CLI Agent Harness without requiring hipcc inside the client sandbox.",
+      "tasks": [
+        "T1-spec-review-qa",
+        "T2-workspace-bugfix",
+        "T3-log-triage-brief"
+      ]
+    },
+    "rocm-backend-v1": {
+      "title": "ROCm Backend & HIP Kernel Engineering Suite v1",
+      "required_for_main_ranking": false,
+      "description": "Domain-specific GPU performance engineering tasks where coding Agents write, compile (hipcc), verify, and optimize HIP kernels or ROCm inference backends.",
+      "tasks": [
+        "B1-hip-reduction-opt"
+      ],
+      "planned_extensions": [
+        "B2-hip-gemm-lds-tiling",
+        "B3-ggml-hip-dispatch-diagnosis",
+        "B4-rocm-env-dependency-fix"
+      ]
+    },
+    "stress-v1": {
+      "title": "High-Constraint Reasoning & Sandbox Stress Suite v1",
+      "required_for_main_ranking": false,
+      "description": "Strict all-or-nothing stress tasks from the initial 72-session W7900D study; preserved for backward compatibility and tie-breaking stress evaluation.",
+      "tasks": [
+        "S1-policy-revision-strict",
+        "S2-event-queue-strict",
+        "S3-schedule-repair-strict"
+      ]
+    }
+  }
+}
