@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ROCm submission CI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Restrict pull requests to submission files
+        if: github.event_name == 'pull_request'
+        shell: python
+        run: |
+          import os
+          import re
+          import stat
+          import subprocess
+
+          # With rename detection off, moving a file also reports its deletion.
+          diff = ["git", "diff", "--name-only", "origin/main...HEAD", "--no-renames", "-z"]
+          paths = subprocess.check_output(diff)
+          if not paths or paths != subprocess.check_output([*diff, "--diff-filter=AM"]):
+              raise SystemExit("Pull requests may only add or modify submission files.")
+
+          for path in paths.split(b"\0")[:-1]:
+              root, _, rest = path.partition(b"/")
+              package, _, filename = rest.partition(b"/")
+              fields = package.split(b"__")
+              if not (root == b"submissions" and filename and len(fields) == 4
+                      and all(re.fullmatch(rb"[a-z0-9][a-z0-9._-]*", field) for field in fields)
+                      and stat.S_ISREG(os.lstat(path).st_mode)):
+                  raise SystemExit(f"Invalid submission path or file type: {path!r}")
+
+      - name: Run unit tests
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Verify repository and submissions
+        run: python3 tools/ci_verify.py

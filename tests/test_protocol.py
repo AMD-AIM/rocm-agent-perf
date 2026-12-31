@@ -190,6 +190,21 @@ class Packages(unittest.TestCase):
 
 
 class Safety(unittest.TestCase):
+    def test_pinned_action_privacy(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, "REPO_ROOT", Path(tmp)):
+            workflow = Path(tmp) / ".github/workflows/ci.yml"
+            workflow.parent.mkdir(parents=True)
+            pin = "- uses: actions/checkout" + "@" + "a" * 40
+            for path, line, flagged in (
+                (workflow, pin, False),
+                (workflow, pin + " # sample" + "@" + "example.invalid", True),
+                (Path(tmp) / "report.md", pin, True),
+            ):
+                path.write_text(line)
+                issues = []
+                ci.verify_cleanroom_file(path, issues)
+                self.assertEqual(bool(issues), flagged)
+
     def test_privacy_categories(self):
         slash = "/"
         target = ".".join(["127", "0", "0", "1"])

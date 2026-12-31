@@ -107,6 +107,9 @@ def verify_cleanroom_file(path, issues):
         issues.append(f"{rel} invalid UTF-8, binary or non-strict JSON")
         return
     for i, line in enumerate(text.splitlines(), 1):
+        # A pinned action looks like an email. Still scan any trailing comment.
+        if rel.as_posix() == ".github/workflows/ci.yml":
+            line = re.sub(r"^\s*- uses: actions/(?:checkout|setup-python)@[0-9a-f]{40}(?=\s|$)", "", line)
         kind = privacy(line, suffix == ".py")
         if rel.parts[0] == "submissions" and (
                 re.search(r"\b(?:by|[Nn]ame|[Tt]ester|[Oo]perator)\s*[:=]?\s+[A-Z][a-z]+ [A-Z][a-z]+\b", line)
