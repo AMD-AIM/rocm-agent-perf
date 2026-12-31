@@ -1,31 +1,22 @@
 # Contributing
 
-Three rules keep parallel benchmarking across contributors clean and conflict-free.
+Use the [launch commands](AGENT_PLAYBOOK.md) for `-fa off` and `-fa on`. The two processes use `-dev ROCm0 -ngl 99 --jinja --lazy-mode auto -c 32768 -np 1 -b 2048 -ub 512 --cache-ram 0 -ctk f16 -ctv f16 -t 8 -tb 8 -lv 4 --log-timestamps`. Only the documented paired OOM fallback permits `-ub 256`. Leave optional features for the [reserve studies](catalogs/optimizations.md).
 
-1. **One `Harness × Model × Backend × GPU` tuple lives in one self-contained folder under `submissions/`.**
-   Contributors divide work by **Agent Harness** while sharing the locked models (`catalogs/models.md`), inference backend conventions (`catalogs/backends.md`), task suites (`tasks/suites.json`), and two-stage measurement rules (`BENCHMARK_GUIDE.md` and `AGENT_PLAYBOOK.md`). Add or update only your own folder `submissions/<harness>__<model>__<backend>__<gpu>/`. Do not hand-edit another contributor's submission folder unless coordinating an explicit review update.
+## Evidence package
 
-2. **Machine metrics and human UX ratings live in separate files.**
-   - `metrics.json` stores objective measurements (`Stage 0` initial speed, `Stage 1` preliminary optimized speed, optional `Stage 2` kernel-patch speed, native `llama-server` token rates, cache reuse, and `0–100` task rubric scores).
-   - `human_review.json` stores subjective evaluations filled by the contributor or reviewer after watching the screen recording (UI & streaming polish, ecosystem recognition, and interactive smoothness).
-   - Scripts (`tools/parse_llama_log.py`, `tools/build_leaderboard.py`) **never overwrite** an existing `human_review.json`.
+1. Own only `submissions/<harness>__<model>__llamacpp__<gpu>/`. Start from [the template](submissions/_template/). Keep machine facts in `metrics.json`, observations and failure explanations in `summary.md`, and human stars in `human_review.json`. Preserve any existing review. Use `anonymous` for the submitter and leave the reviewer blank or use `panel`.
+2. Supply the locked revision, all ordered main-file digests, GPU and build metadata. Keep the task lock digest. Choose `runs_per_task` of 1 or 3. Copy the per-task attempt object once per repeat in matching order. Record integer `score` of 0 or 100, `wall_s`, peak MiB and confirmed auxiliary IDs. For a failure add a short `failure` category. A missing measurement stays pending. `interaction` is true or false only with a verified observation.
+3. Supply T1 first and follow-up timings, T2 post-test wait and T3 effective token count for passes. Add one log per attempt as described in the [playbook](AGENT_PLAYBOOK.md). Leave unmeasured references null. Use the common frozen reference for every harness if available. Let `python3 tools/metrics.py "$PACKAGE"` recompute totals, rates, intervals and comparisons. Review the output before saving. Suppress ratios below the gate.
+4. Keep `standard-v1` at the package root. Put independently graded `rocm-backend-v1` or `stress-v1` evidence under `suites/<suite>/` with the same submission ID, separate metrics and summary, and dedicated `logs/stage0.log` and `logs/stage1.log`. Provide only the specialty task scores, means, timing, rates, TPOT and VRAM. For B1 require both live grades and `gpu_verification` set to `graded` in both stages. Keep the shared human review at the root. Specialty results are unranked.
+5. Submit only your package. A maintainer regenerates the board after merging. Preview in a clean copy.
 
-3. **Validate and preview locally.** Work in a clean checkout or a separate preview copy. Submit changes only under your assigned directory. The maintainer regenerates `LEADERBOARD.md` on the merged tree. Do not overwrite someone else's pending edits to the shared board.
+```bash
+python3 -B -m unittest discover -s tests -v
+python3 tools/ci_verify.py
+python3 tools/build_leaderboard.py
+python3 tools/build_leaderboard.py --check
+```
 
-   ```bash
-   python3 tools/ci_verify.py
-   python3 tools/build_leaderboard.py
-   python3 tools/build_leaderboard.py --check
-   ```
+## Public data review
 
-   CI checks the working tree and the evidence format. Also inspect the exact files to be committed and verify client routing. A startup excerpt alone cannot establish where a client sent every request.
-
-### Separate evidence for multiple suites
-
-Keep `standard-v1` at the four-part package root. For the same tuple, add `suites/rocm-backend-v1/` with its own `metrics.json`, `logs/` and `summary.md`. Keep `submission_id` equal to the four-part basename, use `suite: rocm-backend-v1` and score just `B1-hip-reduction-opt` in each stage. Share the root `human_review.json`. Never copy a standard score into an optional suite or replace the root metrics. Require a live GPU grade for each B1 run. Put unverified results in private notes. The same directory convention supports a separately verified `stress-v1`.
-
-Use the [scoring rules](catalogs/metrics-and-scoring.md) for incomplete evidence and the 60-point threshold. For new reviews use integer stars from 1 to 5 or `pending`. Keep recordings and images outside the repository. Record only approved references in `media/README.md`.
-
-## Never Commit Large Binaries or Secrets
-
-Model weights (`*.gguf`), virtual environments, raw multi-hundred-megabyte screen recordings (`*.mp4`, `*.mkv`), and API keys stay outside Git. In `submissions/<id>/media/README.md`, record the sanitized artifact ID, duration and approved reference alongside sanitized `llama-server` startup and timing log excerpts in `submissions/<id>/logs/`.
+Keep names, handles, account identifiers, host and home paths, IP addresses, port numbers, secrets, auth headers, search redirects, raw traces, model files and media outside Git. Use anonymous evidence IDs and reviewed UTF-8 excerpts. Check file names, embedded fields and the staged diff manually. Automated patterns cannot recognize every personal name or prove provenance. Never share the original recordings, login material, native session data or private training fixtures.

@@ -1,0 +1,16 @@
+batch,period,zone,jobs,on_time,status
+D01,1,East,430,391,valid
+D02,1,West,150,129,valid
+D03,1,South,280,239,valid
+D04,1,East,900,125,void
+D05,2,South,135,118,valid
+D06,2,West,620,478,valid
+D07,2,East,245,213,valid
+D08,2,West,780,780,void
+D09,3,West,310,261,valid
+D10,3,East,175,159,valid
+D11,3,South,420,378,valid
+D12,3,South,540,33,void
+D13,4,East,395,372,valid
+D14,4,West,105,96,valid
+D15,4,South,195,171,valid

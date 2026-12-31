@@ -1,30 +1,15 @@
-Read `hardware_spec.json`, `stage0_naive_trace.csv`, and `stage1_tuned_trace.csv` in the current workspace (synthetic benchmark traces with fixed history windowing where `1_bg` is a captured single-slot `auto_title` eviction event in Stage 0), then write a comprehensive engineering diagnosis report to `triage_report.md`.
+Read the synthetic cluster operations file batches.csv. Deliver one English report in the final answer or in triage_report.md. Use 1,350 to 1,650 model tokens, roughly 950 to 1,200 English words of prose. Work offline in this directory. Do not change the input, reproduce CSV rows, use filler or include any other output file.
 
- Follow these exact metric rules:
-1. Exclude the background `auto_title` row (`turn == "1_bg"`) when summing **main-turn** wall time (`wall_s`), main-turn decode throughput (`sum(predicted_tokens) / (sum(decode_ms) / 1000.0)`), and Turn-2+ prefix cache hit percentage (`100 * sum(cache_tokens on turns 2 & 3) / sum(cache_tokens + prompt_eval_tokens on turns 2 & 3)`).
-2. Compute:
-   - `stage0_main_wall_s` and `stage1_main_wall_s` (sum of `wall_s` across turns `1`, `2`, `3`, rounded to 2 decimal places) and `e2e_speedup_x` (`stage0_main_wall_s / stage1_main_wall_s`, rounded to 2 decimal places).
-   - `turn2_ttft_speedup_x` (`Stage 0 Turn-2 ttft_ms / Stage 1 Turn-2 ttft_ms`, rounded to 2 decimal places), explaining how `1_bg` (`auto_title`) caused the Turn-2 cache miss in `Stage 0` and how `slots=2` + `cache_ram_mib=4096` prevented it in `Stage 1`.
-   - `stage0_decode_tps` and `stage1_decode_tps` across main turns `1, 2, 3` (rounded to 2 decimal places).
-   - `stage0_turn2_plus_cache_hit_pct` and `stage1_turn2_plus_cache_hit_pct` across main turns `2` and `3` (rounded to 2 decimal places).
-   - From `hardware_spec.json`, compute the cold-weight-read theoretical lower bound (`sol_cold_read_us = (single_expert_q4k_weight_bytes / (peak_mem_bw_gbps * 1e9)) * 1e6`, rounded to 3 decimal places) and `sol_efficiency_pct = 100 * sol_cold_read_us / single_expert_m16_measured_us` (rounded to 2 decimal places).
+Use exactly four Markdown headings in this order.
 
-`triage_report.md` must include:
-- At least 300 characters of narrative engineering prose (excluding fenced code blocks) explicitly diagnosing the `1_bg` (`auto_title`) single-slot cache eviction and providing concrete `Stage 0 -> Stage 1 -> Stage 2` ROCm recommendations;
-- A valid Markdown comparison table (`>= 4` rows with `|` column separators);
-- A single fenced ```json summary block at the very end with these exact keys (rounded to the specified decimal places using standard half-up rounding):
+## Ledger
+Use only six plain lines. For East, West, South and Total in that order give one line per group using "Zone jobs on_time late rate%" with spaces and integer counts. Use valid rows only. Late equals jobs minus on_time. Divide summed on_time by summed jobs, multiply by 100 and round half up to two decimals. Then write "Excluded" followed by the void batch IDs in sorted order separated by spaces, and "Priority" followed by the zone with the lowest overall on-time rate.
 
-```json
-{
-  "stage0_main_wall_s": 0.0,
-  "stage1_main_wall_s": 0.0,
-  "e2e_speedup_x": 0.0,
-  "turn2_ttft_speedup_x": 0.0,
-  "stage0_decode_tps": 0.0,
-  "stage1_decode_tps": 0.0,
-  "stage0_turn2_plus_cache_hit_pct": 0.0,
-  "stage1_turn2_plus_cache_hit_pct": 0.0,
-  "sol_cold_read_us": 0.0,
-  "sol_efficiency_pct": 0.0
-}
-```
+## Trends
+Start with three plain lines, one per zone in the same order, using "Zone early% late%" where early covers periods 1 and 2 and late covers periods 3 and 4. Use the same weighted rule and precision. Discuss each zone, the change in on-time delivery and the influence of job volume.
+
+## Exceptions
+Name every void batch, explain how including it would affect the results and identify limits on causal claims. Distinguish the records from hypotheses.
+
+## Actions
+Address the priority zone first. Give a practical intervention, a control, a metric and a plan to verify the result. Include at least 180 words of original analysis in each of the last three sections. Use plain paragraphs and keep the numbers in the requested lines.

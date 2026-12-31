@@ -1,40 +1,33 @@
-# Benchmark Task Library & Extensible Suites
+# Benchmark tasks
 
-All tasks live as **flat, self-contained directories** under `tasks/<task_id>/`—just like `apps/<name>/` in `AMD-AIM/creative-factory-apps`. Adding a new task in the future never requires moving existing folders or invalidating historical submissions.
+[The suite manifest](suites.json) selects `standard-v1`. [The task lock](tasks.lock.json) covers all seven exercises, shared grading code and the suite definition, including historical prompts, initial files and the incident log. Verify with `python3 tools/ci_verify.py` before every batch. `python3 tools/task_lock.py` prints the computed manifest for release review. Never refresh the lock to excuse a changed run.
 
-Instead of hardcoding a rigid `core/` directory, **[`suites.json`](suites.json)** groups tasks into versioned suites with backward compatibility and forward extensibility:
+## Standard tasks
 
----
+Use a fresh isolated copy of `workspace/` per attempt. Keep the checkout, graders and captures outside the agent's reach. Send each turn exactly once and in order. See [the playbook](../AGENT_PLAYBOOK.md) for commands. Each task requires a complete pass.
 
-## 1. Suite Taxonomy (`tasks/suites.json`)
+| Task | Input | Acceptance |
+|---|---|---|
+| [T1](T1-spec-review-qa/) | English deployment handbook, 36 sections, three turns in a single session | Six-row release table, two initial readings with section numbers, corrected decision and total. Only final strings count. No tools. |
+| [T2](T2-workspace-bugfix/) | About 100 lines of Python in `perf_rollup` | Original tests intact, new red then green tests, both edge mutations detected, independent boundaries and event prefixes |
+| [T3](T3-log-triage-brief/) | Valid and void cluster batches | Weighted counts, rates and priority, four sections and 1,350–1,650 effective tokens. Use `triage_report.md` or one captured final answer. |
 
-| Suite ID | Role | Included Tasks | Who Runs It? |
-|---|---|---|---|
-| **`standard-v1`** | **Primary Cross-Harness Shared Baseline** | [`T1-spec-review-qa`](T1-spec-review-qa/), [`T2-workspace-bugfix`](T2-workspace-bugfix/), [`T3-log-triage-brief`](T3-log-triage-brief/) | **Every contributor & every Harness** (Desktop GUIs like `WorkBuddy` & `CPM-o Desktop`, IDE extensions like `Roo Code*`, and CLIs like `DSH`, `OpenClaw*`, `OpenCode*`, `Aider*`). |
-| **`rocm-backend-v1`** | **ROCm Backend & HIP Kernel Specialty Suite** *(Forward-Extensible)* | [`B1-hip-reduction-opt`](B1-hip-reduction-opt/) *(extensible to `B2` GEMM tiling, `B3` `ggml-hip` dispatch, `B4` ROCm packaging fixes)* | Coding / terminal Agent Harnesses executing on a ROCm development host with `hipcc`. Evaluates how well a local ROCm-powered Agent can optimize ROCm/HIP code itself. |
-| **`stress-v1`** | **High-Constraint Stress & Regression Suite** | [`S1-policy-revision-strict`](S1-policy-revision-strict/), [`S2-event-queue-strict`](S2-event-queue-strict/), [`S3-schedule-repair-strict`](S3-schedule-repair-strict/) | Preserves the Round-1 72-session W7900D strict stress benchmarks (`A/B/C`) for backward compatibility and upper-bound reasoning stress tests. |
+### Offline length validation
 
----
+The first prompt already includes the full handbook. `python3 tools/build_handbook.py` reproduces both files. The table counts the exact UTF-8 text and a reference render containing 23 tool definitions, including the model's start token where applicable. Each encoder first reproduced the prior reference token sequence exactly. Verify the actual client render separately. A different system message or schema can consume the remaining space.
 
-## 2. Flat Task Directory Index
+| Model | Handbook | First prompt | Full render | Remaining to 24,576 | Clean sample report |
+|---|---:|---:|---:|---:|---:|
+| Qwen4-35B-A3B | 18,347 | 18,417 | 24,403 | 173 | 1,465 |
+| MiniCPM5-15B-A2.5B | 18,298 | 18,368 | 24,492 | 84 | 1,395 |
+| GLM-4.7-Flash | 18,059 | 18,128 | 24,050 | 526 | 1,398 |
+| Qwen3.8-27B | 18,347 | 18,417 | 24,501 | 75 | 1,465 |
 
-| Task ID | Suite | Domain | Turns & Tool Loop | Primary ROCm Mechanism Stressed | Automated Grader (`0–100`) |
-|---|---|---|---|---|---|
-| **`T1-spec-review-qa`** | `standard-v1` | Office & Tech Spec Audit | 3 user turns + file write | Long Turn-1 Prefill (measure actual input) + Turn 2/3 Prefix Cache retention vs. single-slot eviction | `python3 tasks/T1-spec-review-qa/grade.py <ws>` |
-| **`T2-workspace-bugfix`** | `standard-v1` | Software Engineering | 1 prompt → multiple tool turns (`read → unittest → edit → unittest`) | Multi-turn tool-return small-`M` MoE routing (`50–250` incremental tokens) & Prefix Cache reuse | `python3 tasks/T2-workspace-bugfix/grade.py <ws>` |
-| **`T3-log-triage-brief`** | `standard-v1` | Performance Ops & Reporting | 1 prompt → CSV reads + a structured report | Long-output Decode `tok/s` (check output length and the visible stream separately) | `python3 tasks/T3-log-triage-brief/grade.py <ws>` |
-| **`B1-hip-reduction-opt`** | `rocm-backend-v1` | **ROCm / HIP Kernel Tuning** | 1 prompt → `hipcc` build → baseline run → LDS/wavefront optimization → verify | End-to-end AI-assisted GPU kernel engineering (`global atomic → coalesced LDS/wavefront reduction`) | `python3 tasks/B1-hip-reduction-opt/grade.py <ws>` |
-| **`S1-policy-revision-strict`** | `stress-v1` | Strict Long-Text Lookup | 3 turns, strict no-tool cap | Long-context accuracy & strict budget compliance (formerly `v1` Task `A`) | Historical binary rubric below |
-| **`S2-event-queue-strict`** | `stress-v1` | Strict State-Machine Fix | Up to 12 requests, 56 hidden sequence checks | Multi-step debugging under tight token budget (formerly `v1` Task `B`) | Historical binary rubric below |
-| **`S3-schedule-repair-strict`** | `stress-v1` | Combinatorial Reasoning | Single turn, 4,096-token budget | Exposed MoE `ubatch 256 → 128` reasoning degradation (`8/12 → 0/12` pass; formerly `v1` Task `C`) | Historical binary rubric below |
+## Reserve suites
 
----
+[ROCm backend B1](B1-hip-reduction-opt/) requires a live HIP build and fresh GPU execution. Offline simulations test the grader only. Missing GPU evidence cannot produce a verified grade. The original S1, S2 and S3 fixtures stay unchanged for comparison with [Round 1](../foundations/round1-stress-study/).
 
-## 3. Mandatory Sandbox Isolation Rule
-
-Always copy `tasks/<task_id>/workspace/` (or `initial/` for `S2`) to a fresh temporary directory **outside** this repository (e.g., `/tmp/rocm_agent_bench/<run_id>/`) before starting a run. Never point an Agent directly at `tasks/<task_id>/` inside the repository where `grade.py` resides.
-
-## 4. Historical binary rubric
+## Historical binary rubric
 
 Keep the original Chinese stress inputs unchanged to preserve the measured token sequences. S1 and S3 start in empty workspaces and disallow tool use. S2 receives only `initial/`. The harness keeps its usual tool definitions. Use a new offline session for each task. The first user turn restricts access to the supplied workspace and disallows network access, background jobs, secrets and delegation.
 
@@ -42,4 +35,4 @@ Keep the original Chinese stress inputs unchanged to preserve the measured token
 - **S2.** Require the permitted edits, passing original tests, a regression that fails before and passes after the fix, the independent event-prefix checks, a final reply and compliance throughout. The limits are 12 model requests, 1,536 generated tokens per request and 8,192 in total. Only the public tests ship here. Label any new public-only check accordingly.
 - **S3.** Require a conflict diagnosis and a feasible schedule attaining both optimization objectives within 4,096 generated tokens, including reasoning. Equivalent optima count.
 
-The original strict task limit was 720 seconds. All three historical tasks used binary acceptance. The 4 × 25 checkpoints apply to the new T and B exercises.
+The original strict task limit was 720 seconds. All three historical tasks used binary acceptance.

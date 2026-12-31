@@ -25,9 +25,8 @@ def compute_cache_hit_pct(cache_tokens: int, prompt_eval_tokens: int) -> float:
     """
     if cache_tokens < 0 or prompt_eval_tokens < 0:
         raise ValueError("Token counts must be non-negative")
-    if cache_tokens == 0 and prompt_eval_tokens == 0:
+    if prompt_eval_tokens == 0:
         return 0.0
-    # BUG 1: divides by prompt_eval_tokens only instead of total prompt tokens!
     return round(100.0 * cache_tokens / prompt_eval_tokens, 2)
 
 

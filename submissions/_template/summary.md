@@ -1,12 +1,11 @@
-# Submission Summary: `<Harness>` × `<Model>` on `<GPU>`
+# Flash Attention comparison
 
-## Key Takeaways
+Record the harness entry, model, device, build, tool count, repeat count and release lock. State whether the paired memory fallback was necessary.
 
-- **Task Completion (`0–100`):** `Stage 0` scored `XX.X` → `Stage 1` scored `YY.Y` across `standard-v1` (`T1`, `T2`, `T3`).
-- **End-to-End Speedup:** Total task wall time dropped from `XXX.X s` (`Stage 0`) to `YYY.Y s` (`Stage 1`) (**`Z.ZZ×` speedup**).
-- **Multi-Turn / Post-Tool Responsiveness:** Turn-2+ median wait changed from `X.XX s` to `Y.YY s` (`Prefix Cache Hit`: `XX% → YY%`).
-- **Backend ROCm Throughput:** Decode shifted from `XX.X tok/s` to `YY.Y tok/s`; Prefill shifted from `XXXX tok/s` to `YYYY tok/s`.
+## Results
 
-## Notable Harness & Engine Observations
+Report tasks and attempts passed, paired repeats, per-task time and total time with FA off and on. Include prefill, decode, TTFT, TPOT, follow-up and post-test waits, cache share and peak MiB. Report a ratio only for eligible pairs.
 
-- Document any auxiliary background calls observed during the 30s post-task window (e.g., auto-title, summary), prompt/tool schema token footprint, or tool-calling quirks.
+## Evidence and limits
+
+Record the sensor interval, measured request boundaries, helper calls, memory failures, failed attempts, reference set, observed interaction and unresolved evidence. Identify any independent service appendix. Use anonymous evidence IDs.

@@ -9,11 +9,13 @@ Guarantees:
 """
 
 import argparse
+from collections import defaultdict
+import statistics
 import json
 import math
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUBMISSIONS_DIR = REPO_ROOT / "submissions"
@@ -23,11 +25,10 @@ LEADERBOARD_PATH = REPO_ROOT / "LEADERBOARD.md"
 START_MARKER = "<!-- LEADERBOARD:START -->"
 END_MARKER = "<!-- LEADERBOARD:END -->"
 
-BACKEND_DISPLAY = {
-    "llamacpp": "llama.cpp",
-    "vllm": "vLLM",
-    "sglang": "SGLang",
-}
+if __package__:
+    from .protocol import MODELS, STAGES, TASKS, objective, positive, selected
+else:
+    from protocol import MODELS, STAGES, TASKS, objective, positive, selected
 
 KNOWN_GLOBAL_HARNESSES = {
     "openclaw",
@@ -40,10 +41,6 @@ KNOWN_GLOBAL_HARNESSES = {
     "codex-cli",
     "pi",
 }
-
-
-def clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float:
-    return max(lo, min(hi, val))
 
 
 def is_global_harness(h_obj: Dict[str, object]) -> bool:
@@ -61,41 +58,6 @@ def derived_mean_score(stage_obj: Dict[str, object]) -> float:
     return sum(vals) / len(vals)
 
 
-def derived_speedup(m: Dict[str, object]) -> Optional[float]:
-    w0 = float(m["stage0"]["total_e2e_wall_s"])
-    w1 = float(m["stage1"]["total_e2e_wall_s"])
-    if w0 <= 0 or w1 <= 0 or not (math.isfinite(w0) and math.isfinite(w1)):
-        return None
-    return w0 / w1
-
-
-def compute_objective_score(m: Dict[str, object]) -> float:
-    s0 = m["stage0"]
-    s1 = m["stage1"]
-
-    s_task = clamp(derived_mean_score(s1))
-
-    raw_w0 = float(s0["total_e2e_wall_s"])
-    raw_w1 = float(s1["total_e2e_wall_s"])
-    speedup = raw_w0 / raw_w1 if raw_w1 > 0 else 1.0
-    e2e_s1_clamped = max(10.0, raw_w1)
-    s_e2e = clamp(min(70.0, (60.0 / e2e_s1_clamped) * 70.0) + min(30.0, max(0.0, (speedup - 1.0) * 15.0)))
-
-    wait_s1 = s1.get("median_turn2_plus_wait_s")
-    if wait_s1 is not None and math.isfinite(float(wait_s1)) and float(wait_s1) >= 0:
-        s_wait = clamp(100.0 * (1.0 / (1.0 + float(wait_s1) / 2.0)))
-    else:
-        s_wait = 0.0
-
-    dec_s1 = float(s1.get("decode_tok_per_s") or 0.0)
-    cache_s1 = s1.get("turn2_plus_cache_hit_pct")
-    cache_val = clamp(float(cache_s1)) if (cache_s1 is not None and math.isfinite(float(cache_s1))) else 0.0
-    s_engine = clamp(min(70.0, dec_s1 / 2.0) + 0.30 * cache_val)
-
-    total = 0.40 * s_task + 0.30 * s_e2e + 0.15 * s_wait + 0.15 * s_engine
-    return round(total, 1)
-
-
 def sanitize_cell(val: object) -> str:
     return str(val).replace("|", "/").replace("\n", " ").replace("`", "").strip()
 
@@ -107,20 +69,6 @@ def format_ux(hr: Optional[Dict[str, object]]) -> str:
     pop = sanitize_cell(hr.get("ecosystem_recognition", "NA"))
     feel = sanitize_cell(hr.get("interactive_feel", "NA"))
     return f"`{ui} / {pop} / {feel}`"
-
-
-def fmt_pair(v0, v1, fmt_str: str = "{:.1f}", suffix: str = "") -> str:
-    if v0 is None and v1 is None:
-        return "`NA`"
-    s0 = fmt_str.format(float(v0)) + suffix if v0 is not None else "NA"
-    s1 = fmt_str.format(float(v1)) + suffix if v1 is not None else "NA"
-    return f"`{s0} → {s1}`"
-
-
-def get_backend_label(m: Dict[str, object]) -> str:
-    hw = m.get("hardware_and_engine", {})
-    bid = str(hw.get("backend_id") or hw.get("engine") or "llamacpp").lower().replace(".", "")
-    return BACKEND_DISPLAY.get(bid, sanitize_cell(hw.get("engine", bid)))
 
 
 def submission_paths(root: Path):
@@ -151,147 +99,151 @@ def meets_quality_gate(metrics: dict, expected_tasks) -> bool:
             return False
         if derived_mean_score(row) < 60:
             return False
+    if metrics.get("suite") == "standard-v1":
+        return selected(metrics)[0]
     return True
 
 
-def load_submissions() -> Tuple[List[Dict[str, object]], List[Dict[str, object]], List[Dict[str, object]]]:
-    suites_cfg = json.loads(SUITES_PATH.read_text(encoding="utf-8"))["suites"]
-
-    std_qualified: List[Dict[str, object]] = []
-    specialty: List[Dict[str, object]] = []
-    unqualified: List[Dict[str, object]] = []
-
-    for owner, sub_dir in submission_paths(SUBMISSIONS_DIR):
-        metrics_file = sub_dir / "metrics.json"
-        if not metrics_file.is_file():
-            continue
-        metrics = json.loads(metrics_file.read_text(encoding="utf-8"))
-        hr_file = owner / "human_review.json"
-        hr = json.loads(hr_file.read_text(encoding="utf-8")) if hr_file.is_file() else None
-
-        suite_id = str(metrics.get("suite", ""))
-        s0_mean = derived_mean_score(metrics["stage0"])
-        s1_mean = derived_mean_score(metrics["stage1"])
-        eligible = meets_quality_gate(metrics, suites_cfg.get(suite_id, {}).get("tasks"))
-        sp = derived_speedup(metrics) if eligible else None
-        has_turn2_metrics = all(
-            metrics[stage].get(field) is not None
-            for stage in ("stage0", "stage1")
-            for field in ("median_turn2_plus_wait_s", "turn2_plus_cache_hit_pct")
-        )
-        entry = {
-            "dir": sub_dir.relative_to(SUBMISSIONS_DIR).as_posix(),
-            "metrics": metrics,
-            "human_review": hr,
-            "s0_mean": s0_mean,
-            "s1_mean": s1_mean,
-            "speedup": sp,
-            "is_global": is_global_harness(metrics["harness"]),
-            "obj_score": compute_objective_score(metrics) if eligible else None,
-        }
-
-        if suite_id == "standard-v1" and sub_dir == owner and has_turn2_metrics and sp is not None:
-            std_qualified.append(entry)
-        elif suite_id != "standard-v1" and eligible:
+def load_submissions():
+    cfg = json.loads(SUITES_PATH.read_bytes())["suites"]
+    qualified, specialty, below = [], [], []
+    for owner, directory in submission_paths(SUBMISSIONS_DIR):
+        m = json.loads((directory / "metrics.json").read_bytes())
+        eligible = meets_quality_gate(m, cfg[m["suite"]]["tasks"])
+        entry = dict(metrics=m, review=json.loads((owner / "human_review.json").read_bytes()),
+                     path=directory.relative_to(SUBMISSIONS_DIR).as_posix(), eligible=eligible)
+        if not eligible:
+            below.append(entry)
+        elif m["suite"] == "standard-v1":
+            qualified.append(entry)
+        else:
             specialty.append(entry)
-        else:
-            unqualified.append(entry)
-
-    std_qualified.sort(
-        key=lambda x: (x["obj_score"], x["s1_mean"], x["speedup"] or 0.0, x["dir"]),
-        reverse=True,
-    )
-    return std_qualified, specialty, unqualified
+    return qualified, specialty, below
 
 
-def render_block(
-    qualified: List[Dict[str, object]],
-    specialty: List[Dict[str, object]],
-    unqualified: List[Dict[str, object]],
-) -> str:
-    lines: List[str] = ["### Top Picks (Auto-Updated from Complete `standard-v1` Submissions)", ""]
+def geomean(values):
+    values = list(values)
+    if values and all(map(positive, values)):
+        return math.exp(statistics.mean(math.log(v) for v in values))
+    return None
 
-    if qualified:
-        top_all = qualified[0]
-        m_all = top_all["metrics"]
-        h_all = sanitize_cell(m_all["harness"]["display_name"]) + ("*" if top_all["is_global"] else "")
-        b_all = get_backend_label(m_all)
-        lines.append(
-            f"- **Overall Top Pick (All Harnesses):** `{h_all}` + `{sanitize_cell(m_all['model']['display_name'])} ({sanitize_cell(m_all['model']['quant'])})` on `{b_all}` "
-            f"— Objective Score **`{top_all['obj_score']:.1f}`**, Stage 1 Decode **`{float(m_all['stage1']['decode_tok_per_s']):.1f} tok/s`**, "
-            f"E2E Speedup **`{top_all['speedup']:.2f}×`**."
-        )
 
-        domestic = [q for q in qualified if not q["is_global"]]
-        if domestic:
-            top_dom = domestic[0]
-            m_dom = top_dom["metrics"]
-            b_dom = get_backend_label(m_dom)
-            lines.append(
-                f"- **Domestic Top Pick (Unstarred Harnesses):** `{sanitize_cell(m_dom['harness']['display_name'])}` + "
-                f"`{sanitize_cell(m_dom['model']['display_name'])} ({sanitize_cell(m_dom['model']['quant'])})` on `{b_dom}` — Objective Score **`{top_dom['obj_score']:.1f}`**, "
-                f"Stage 1 Decode **`{float(m_dom['stage1']['decode_tok_per_s']):.1f} tok/s`**, E2E Speedup **`{top_dom['speedup']:.2f}×`**."
-            )
-        else:
-            lines.append("- **Domestic Top Pick (Unstarred Harnesses):** *Awaiting first qualified domestic `standard-v1` submission.*")
-    else:
-        lines.append("- **Overall Top Pick (All Harnesses):** *Awaiting initial `standard-v1` (`T1 + T2 + T3`) paired Stage 0 → Stage 1 submissions.*")
-        lines.append("- **Domestic Top Pick (Unstarred Harnesses):** *Awaiting initial domestic `standard-v1` (`WorkBuddy`, `DSH`, `CPM-o Desktop`) submissions.*")
+def field(rows, key, precision=2):
+    values = [geomean(r[s][key] for r in rows) for s in STAGES]
+    return " → ".join(f"{v:.{precision}f}" if v is not None else "NA" for v in values)
 
-    lines.extend(
-        [
-            "",
-            "| Rank | Harness (`*` = Global) | Model (Quant, Arch) | Backend | GPU | Task Score `S0 → S1` | E2E Time `S0 → S1` (`s`) | **E2E Speedup** | Turn-2+ Wait `S0 → S1` (`s`) | Decode `S0 → S1` (`tok/s`) | Cache Hit `S0 → S1` | **Obj. Score** | Human UX (`UI / Pop / Feel`) | Package |",
-            "|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|",
-        ]
-    )
 
-    if not qualified:
-        lines.append(
-            "| — | *No qualifying `standard-v1` packages yet* | — | — | — | — | — | — | — | — | — | — | — | See [`BENCHMARK_GUIDE.md`](BENCHMARK_GUIDE.md) |"
-        )
+def speedup(rows):
+    x = geomean(m["stage0"]["total_e2e_wall_s"] / m["stage1"]["total_e2e_wall_s"] for m in rows)
+    return f"{x:.3f}×" if x is not None else "NA"
 
-    for idx, item in enumerate(qualified, start=1):
-        m = item["metrics"]
-        s0, s1 = m["stage0"], m["stage1"]
-        h_name = sanitize_cell(m["harness"]["display_name"]) + ("*" if item["is_global"] else "")
-        mod_str = f"`{sanitize_cell(m['model']['display_name'])}` (`{sanitize_cell(m['model']['quant'])}`, {sanitize_cell(m['model']['architecture'])})"
-        bkd_str = f"`{get_backend_label(m)}`"
-        gpu_str = f"`{sanitize_cell(m['hardware_and_engine'].get('gpu_id', 'rocm'))}`"
-        t_score = f"`{item['s0_mean']:.1f} → {item['s1_mean']:.1f}`"
-        e2e_str = fmt_pair(s0.get("total_e2e_wall_s"), s1.get("total_e2e_wall_s"), "{:.1f}")
-        wait_str = fmt_pair(s0.get("median_turn2_plus_wait_s"), s1.get("median_turn2_plus_wait_s"), "{:.2f}")
-        dec_str = fmt_pair(s0.get("decode_tok_per_s"), s1.get("decode_tok_per_s"), "{:.1f}")
-        cache_str = fmt_pair(s0.get("turn2_plus_cache_hit_pct"), s1.get("turn2_plus_cache_hit_pct"), "{:.1f}", "%")
-        ux_str = format_ux(item["human_review"])
-        pkg_link = f"[pkg](submissions/{item['dir']}/)"
-        lines.append(
-            f"| {idx} | `{h_name}` | {mod_str} | {bkd_str} | {gpu_str} | {t_score} | {e2e_str} | **`{item['speedup']:.2f}×`** | "
-            f"{wait_str} | {dec_str} | {cache_str} | **`{item['obj_score']:.1f}`** | {ux_str} | {pkg_link} |"
-        )
 
-    lines.extend(["", "## 2. Specialty results (unranked)", ""])
-    if not any(item["metrics"]["suite"] == "rocm-backend-v1" for item in specialty):
-        lines.extend(["Awaiting verified `rocm-backend-v1` submissions. B1 needs a live GPU check.", ""])
-    if specialty:
-        for item in specialty:
-            m = item["metrics"]
-            h_name = sanitize_cell(m["harness"]["display_name"]) + ("*" if item["is_global"] else "")
-            lines.append(
-                f"- `{h_name}` × `{sanitize_cell(m['model']['display_name'])}` on `{get_backend_label(m)}` "
-                f"(`{sanitize_cell(m.get('suite'))}`): Stage 1 Mean Score `{item['s1_mean']:.1f}` — [pkg](submissions/{item['dir']}/)"
-            )
+def label(entry):
+    h = entry["metrics"]["harness"]
+    return "`" + sanitize_cell(h["id"]) + ("*" if is_global_harness(h) else "") + "` " + sanitize_cell(h["mode"])
 
-    if unqualified:
-        lines.extend(["", "### Below Quality Gate (unranked)", ""])
-        for item in unqualified:
-            m = item["metrics"]
-            h_name = sanitize_cell(m["harness"]["display_name"]) + ("*" if item["is_global"] else "")
-            lines.append(
-                f"- `{h_name}` × `{sanitize_cell(m['model']['display_name'])}` on `{get_backend_label(m)}` "
-                f"(`{sanitize_cell(m.get('suite'))}`): Stage 0 `{item['s0_mean']:.1f}` → Stage 1 `{item['s1_mean']:.1f}` — [pkg](submissions/{item['dir']}/)"
-            )
 
+def link(entry):
+    return f"[package](submissions/{entry['path']}/)"
+
+
+def counts(m, stage):
+    a = m[stage]["attempts"]
+    passed = [sum(r["score"] >= 60 for r in a[t]) for t in TASKS]
+    return sum(x > m["runs_per_task"] // 2 for x in passed), sum(passed)
+
+
+def overall(entries):
+    scores = [objective(e["metrics"]) for e in entries.values()]
+    if len(scores) == len(MODELS) and None not in scores:
+        return statistics.mean(scores)
+    return None
+
+
+def cohort(lines, group, n):
+    keys = [{mid for mid, entry in models.items() if entry["eligible"]} for models in group.values()]
+    common = sorted(set.intersection(*keys)) if keys else []
+    coverage = f"{len(common)}/4"
+    lines.extend([f"Shared paired models **{coverage}** — " + (", ".join(common) or "No common qualified model."), "",
+        "| Harness / entry | Own pairs | Common | On tasks / attempts | Prefill tok/s | Decode tok/s | Wait s | Total s | Speedup | Score (35+25+25+15) | UX stars (read-only) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"])
+    if not group:
+        lines.append("| Awaiting submissions | — | 0/4 | — | — | — | — | — | — | — | Pending |")
+    order = sorted(group, key=lambda h: (overall(group[h]) is None, -(overall(group[h]) or 0), h))
+    for h in order:
+        models = group[h]
+        first = next(iter(models.values()))
+        own = sum(e["eligible"] for e in models.values())
+        x, y = map(sum, zip(*(counts(e["metrics"], "stage1") for e in models.values())))
+        on = f"{x}/{3*len(models)} · {y}/{3*len(models)*n}"
+        rows = [models[mid]["metrics"] for mid in common]
+        score = overall(models)
+        display_score = "Pending" if score is None else f"{score:.1f}"
+        stars = sorted({format_ux(e["review"]) for e in models.values()})
+        review = stars[0] if len(stars) == 1 else "See detail"
+        lines.append(f"| {label(first)} | {own}/4 | {coverage} | {on} | {field(rows, 'prefill_tok_per_s')} | "
+                     f"{field(rows, 'decode_tok_per_s')} | {field(rows, 'median_turn2_plus_wait_s', 3)} | "
+                     f"{field(rows, 'total_e2e_wall_s')} | {speedup(rows)} | {display_score} | {review} |")
+    lines.extend(["", "### 4-Model `FA Off → FA On` Detail Table", ""])
+    if not order:
+        lines.extend(["No measured packages yet.", ""])
+    for h in order:
+        entries = group[h]
+        lines.extend(["#### " + label(next(iter(entries.values()))), "",
+            "| Model | Passed /3 | Pairs T1/2/3 | Prefill tok/s | Decode tok/s | TPOT ms | First TTFT s | Follow-up s | Post-test s | Cache % | Total s | Speedup | Peak MiB | UX stars | Evidence |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|"])
+        for mid in MODELS:
+            if mid not in entries:
+                lines.append(f"| `{mid}` | Pending |" + " — |" * 13)
+                continue
+            e = entries[mid]
+            m = e["metrics"]
+            passed = " → ".join(str(counts(m, s)[0]) for s in STAGES)
+            pairs = "/".join(str(sum(a["score"] >= 60 and b["score"] >= 60
+                                     for a, b in zip(m["stage0"]["attempts"][t], m["stage1"]["attempts"][t])))
+                             for t in TASKS)
+            fields = [field([m], key, precision) for key, precision in (
+                ("prefill_tok_per_s", 2), ("decode_tok_per_s", 2), ("tpot_ms", 3),
+                ("turn1_ttft_s", 3), ("followup_wait_s", 3), ("post_test_wait_s", 3),
+                ("turn2_plus_cache_hit_pct", 1), ("total_e2e_wall_s", 2))]
+            for i, s in enumerate(STAGES):
+                # A measured zero cache hit is a real reading.
+                if m[s]["turn2_plus_cache_hit_pct"] == 0:
+                    cache = fields[6].split(" → ")
+                    cache[i] = "0.0"
+                    fields[6] = " → ".join(cache)
+            ratio = speedup([m]) if e["eligible"] else "Unpaired"
+            lines.append(" | ".join([f"| `{mid}`", passed, pairs, *fields, ratio, field([m], "vram_peak_mib", 1),
+                                     format_ux(e["review"]), link(e) + " |"]))
+        lines.append("")
+
+
+def render_block(qualified, specialty, unqualified):
+    groups = defaultdict(lambda: defaultdict(dict))
+    for entry in qualified + unqualified:
+        m = entry["metrics"]
+        if m["suite"] == "standard-v1":
+            hw = m["hardware_and_engine"]
+            key = (hw["gpu_id"], hw["rocm_version"], hw["engine_commit"], m["runs_per_task"])
+            h = m["harness"]
+            groups[key][(h["id"], h["mode"], h["version"])][m["model"]["id"]] = entry
+    lines = ["## Harness Rollup Summary Table", "",
+             f"**{len(qualified)}** qualified standard packages. **{len(unqualified)}** below the gate.", ""]
+    if not groups:
+        cohort(lines, {}, 0)
+    for (gpu, version, commit, n), group in sorted(groups.items()):
+        kind = "pilot" if n == 1 else "formal"
+        lines.extend([f"### {gpu} · ROCm {sanitize_cell(version)} · `{commit[:12]}` · {n} pair(s) ({kind})", ""])
+        cohort(lines, group, n)
+    for heading, entries in (("Below Quality Gate", unqualified), ("Specialty results", specialty)):
+        lines.extend([f"## {heading} (unranked)", ""])
+        if not entries:
+            lines.extend(["No entries.", ""])
+        for e in entries:
+            m = e["metrics"]
+            means = " → ".join(f"{derived_mean_score(m[s]):.1f}" for s in STAGES)
+            lines.append(f"- {label(e)} · `{m['model']['id']}` · `{m['suite']}` · mean {means} · {link(e)}")
+        lines.append("")
     return "\n".join(lines).rstrip()
 
 

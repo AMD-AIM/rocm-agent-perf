@@ -11,7 +11,6 @@ def median_passing_wall_s(records: List[RunRecord], stage: str) -> Optional[floa
 
     If no passing runs exist for that stage, return None.
     """
-    # BUG 2: forgets to filter r.passed == True, allowing fast failures to skew median!
     vals = [r.wall_s for r in records if r.stage == stage]
     if not vals:
         return None

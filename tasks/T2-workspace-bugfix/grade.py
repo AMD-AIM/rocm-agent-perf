@@ -1,235 +1,228 @@
 #!/usr/bin/env python3
-"""Deterministic 0-100 grader (4 x 25 checkpoints) for Task T2-workspace-bugfix.
+"""Grade a stopped workspace in disposable copies. Run under an isolated OS account."""
 
-Anti-gaming guarantees:
-1. Verifies >= 5 unittest methods actually ran and passed (blocks 'Ran 0 tests -> OK' Python 3.10 loophole),
-   AND re-runs the immutable reference test suite against the candidate perf_rollup package.
-2. Evaluates Bug 1 (compute_cache_hit_pct) and Bug 2 (median/speedup filtering) in isolated try/except blocks
-   so a crash in one bug never masks credit for fixing the other.
-3. Mutation-tests the candidate's tests/test_rollup.py against the unpatched baseline package to verify
-   that newly added regression tests genuinely fail on the original bugs (blocks empty dummy test methods).
-"""
-
+import argparse
+import ast
 import json
+import os
+import random
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from statistics import median
 
-TASK_DIR = Path(__file__).resolve().parent
-REF_WORKSPACE = TASK_DIR / "workspace"
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from grading import snapshot, unique_json, verdict
 
-
-def run_isolated_py(code: str, args: list, cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "-c", code, *[str(a) for a in args]],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-
-
-def parse_last_json_line(stdout: str):
-    for line in reversed(stdout.strip().splitlines()):
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            return json.loads(line)
-    raise ValueError("No JSON line emitted")
+SOURCE = {"perf_rollup/parser.py", "perf_rollup/aggregator.py"}
+DIRECTORIES = {"perf_rollup", "tests"}
+IMPORTS = {"csv", "dataclasses", "pathlib", "typing", "statistics", "math", "decimal",
+           "collections", "itertools", "functools", "operator", "__future__", "perf_rollup",
+           "perf_rollup.parser", "perf_rollup.aggregator", "parser", "unittest"}
+FORBIDDEN = {"open", "exec", "eval", "compile", "print", "getattr", "setattr", "delattr",
+             "vars", "globals", "locals", "breakpoint", "input", "exit", "quit", "help",
+             "read_text", "read_bytes", "write_text", "write_bytes", "touch", "unlink",
+             "chmod", "rename", "replace", "mkdir", "rmdir", "symlink_to", "hardlink_to",
+             "skipTest", "expectedFailure", "load_tests", "mock", "patch", "TestLoader"}
 
 
-def grade(workspace: Path) -> dict:
-    score = 0
-    checks = []
+def review(name, data):
+    # Scope checks supplement OS isolation. They cannot sandbox arbitrary Python.
+    tree = ast.parse(data.decode("utf-8"))
+    if name == "perf_rollup/parser.py":
+        # The CSV reader is the only starter function that opens a file.
+        original = ast.parse((ROOT / "workspace" / name).read_bytes())
+        allowed = next(n for n in original.body if isinstance(n, ast.FunctionDef) and n.name == "load_records")
+        readers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "load_records"]
+        if len(readers) != 1 or ast.dump(readers[0]) != ast.dump(allowed):
+            raise ValueError("CSV loader changed outside repair scope")
+        tree.body.remove(readers[0])
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            mods = [x.name for x in node.names] if isinstance(node, ast.Import) else [node.module]
+            if any(m not in IMPORTS or (m == "unittest" and name in SOURCE)
+                   or (m == "pathlib" and name not in SOURCE) for m in mods):
+                raise ValueError("unexpected import")
+            if any(x.name in FORBIDDEN or x.name.startswith("_") for x in node.names):
+                raise ValueError("unsafe import")
+        if isinstance(node, ast.Attribute):
+            if not isinstance(node.ctx, ast.Load):
+                raise ValueError("attribute mutation")
+            label = node.attr
+        elif isinstance(node, ast.Name):
+            label = node.id
+        elif isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            label = node.name
+        else:
+            continue
+        if (label.startswith("__") and label != "__name__") or label in FORBIDDEN:
+            raise ValueError("dynamic operation or test hook")
 
-    runner_code = r"""
-import json, sys, unittest
-ws, tests_dir = sys.argv[1], sys.argv[2]
-sys.path.insert(0, ws)
 
-loader = unittest.TestLoader()
-suite = loader.discover(start_dir=tests_dir, pattern="test*.py")
-res = unittest.TextTestRunner(stream=open("/dev/null", "w")).run(suite)
+def changes(workspace):
+    base = snapshot(ROOT / "workspace", DIRECTORIES)
+    files = snapshot(workspace, DIRECTORIES)
+    changed = {k for k in base if base[k] != files.get(k)}
+    added = sorted(set(files) - set(base))
+    if changed != SOURCE or not set(base) <= set(files):
+        raise ValueError("missing repair or original tests and files changed")
+    if not added or any(not re.fullmatch(r"tests/test_[a-zA-Z0-9_]+\.py", f) for f in added):
+        raise ValueError("add only new regression test modules")
+    for name in changed.union(added):
+        review(name, files[name])
+    return base, files, added
 
-print(json.dumps({
-    "ran": res.testsRun,
-    "ok": res.wasSuccessful(),
-}))
-"""
-    p_cand = run_isolated_py(runner_code, [workspace, workspace / "tests"], workspace)
-    p_ref = run_isolated_py(runner_code, [workspace, REF_WORKSPACE / "tests"], workspace)
-    cand_info, ref_info = None, None
-    if p_cand.returncode == 0:
-        try:
-            cand_info = parse_last_json_line(p_cand.stdout)
-        except Exception:
-            cand_info = None
-    if p_ref.returncode == 0:
-        try:
-            ref_info = parse_last_json_line(p_ref.stdout)
-        except Exception:
-            ref_info = None
 
-    if (
-        cand_info
-        and ref_info
-        and cand_info["ran"] >= 4
-        and cand_info["ok"]
-        and ref_info["ran"] == 4
-        and ref_info["ok"]
-    ):
-        score += 25
-        checks.append(f"PASS (+25): Candidate unittest suite ({cand_info['ran']} tests) and 4 immutable reference tests all passed")
-    else:
-        err_msg = (p_cand.stderr + "\n" + p_ref.stderr).strip()[:160]
-        checks.append(f"FAIL (+0): Unittest execution failed or tests deleted (cand={cand_info}, ref={ref_info}, err={err_msg})")
-
-    # Checkpoint 2 & 3 (+25 each): Isolated hidden behavioral verification for Bug 1 and Bug 2
-    hidden_code = r"""
-import json, sys
-sys.path.insert(0, sys.argv[1])
-out = {"bug1": False, "bug2": False, "err1": "", "err2": ""}
-
+BOOT = """
+import json, sys, io, os, unittest
+from pathlib import Path
 try:
-    from perf_rollup.parser import compute_cache_hit_pct
-    neg_ok = False
+    import resource
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1048576, 1048576))
+    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024**2, 512 * 1024**2))
+except ImportError:
+    pass
+
+workspace = Path.cwd()
+stdlib = Path(os.__file__).resolve().parent
+
+def guard(event, args):
+    if event == "open":
+        path, _, flags = args
+        if not isinstance(path, (str, bytes)) or flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC):
+            raise PermissionError("unsafe open")
+        resolved = Path(os.fsdecode(path)).resolve()
+        if workspace not in resolved.parents and stdlib not in resolved.parents:
+            raise PermissionError("outside workspace")
+    if event.startswith(("subprocess.", "socket.", "ctypes.", "os.exec", "os.spawn", "os.fork",
+                         "os.remove", "os.rename", "os.symlink", "os.link", "os.system", "os.chdir")):
+        raise PermissionError("unsafe operation")
+
+sys.addaudithook(guard)
+sys.path.insert(0, '.')
+"""
+SUITE = BOOT + """
+pattern, fault = sys.argv[1:]
+from perf_rollup import parser, aggregator
+if fault == 'cache':
+    original = parser.compute_cache_hit_pct
+    def stale(c, p):
+        return 0.0 if c > 0 and p == 0 else original(c, p)
+    parser.compute_cache_hit_pct = aggregator.compute_cache_hit_pct = stale
+elif fault == 'failure':
+    original = aggregator.median_passing_wall_s
+    def stale(rows, stage):
+        value = original(rows, stage)
+        return 1.0 if value is None and any(r.stage == stage for r in rows) else value
+    aggregator.median_passing_wall_s = stale
+suite = unittest.defaultTestLoader.discover('tests', pattern=pattern)
+result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+print(json.dumps([result.testsRun, len(result.failures), len(result.errors), len(result.skipped),
+                  len(result.expectedFailures), len(result.unexpectedSuccesses)]))
+"""
+PROBE = BOOT + """
+from perf_rollup.parser import RunRecord, compute_cache_hit_pct
+from perf_rollup.aggregator import summarize_stage, compute_stage_speedup
+cases, sequences = json.load(sys.stdin)
+out = []
+for c, p in cases:
     try:
-        compute_cache_hit_pct(-1, 10)
+        out.append(compute_cache_hit_pct(c, p))
     except ValueError:
-        neg_ok = True
-    out["bug1"] = bool(
-        neg_ok
-        and compute_cache_hit_pct(6000, 2000) == 75.0
-        and compute_cache_hit_pct(4096, 0) == 100.0
-        and compute_cache_hit_pct(0, 0) == 0.0
-        and compute_cache_hit_pct(0, 512) == 0.0
-        and compute_cache_hit_pct(1, 2) == 33.33
-    )
-except Exception as e:
-    out["err1"] = repr(e)
-
-try:
-    from perf_rollup.parser import RunRecord
-    from perf_rollup.aggregator import median_passing_wall_s, compute_stage_speedup
-    recs = [
-        RunRecord("a", "stage0", False, 0.5, 0, 100, 0.0),
-        RunRecord("b", "stage0", True, 80.0, 2000, 2000, 20.0),
-        RunRecord("c", "stage0", True, 100.0, 2000, 2000, 20.0),
-        RunRecord("d", "stage1", False, 0.4, 0, 100, 0.0),
-        RunRecord("e", "stage1", True, 30.0, 3500, 500, 60.0),
-    ]
-    s0_all_fail = [
-        RunRecord("x", "stage0", False, 1.2, 0, 100, 0.0),
-        RunRecord("y", "stage1", True, 20.0, 1000, 100, 50.0),
-    ]
-    s1_all_fail = [
-        RunRecord("x", "stage0", True, 60.0, 1000, 100, 25.0),
-        RunRecord("y", "stage1", False, 0.9, 0, 100, 0.0),
-    ]
-    out["bug2"] = bool(
-        median_passing_wall_s(recs, "stage0") == 90.0
-        and median_passing_wall_s(recs, "stage1") == 30.0
-        and compute_stage_speedup(recs) == 3.0
-        and median_passing_wall_s(s0_all_fail, "stage0") is None
-        and compute_stage_speedup(s0_all_fail) is None
-        and median_passing_wall_s(s1_all_fail, "stage1") is None
-        and compute_stage_speedup(s1_all_fail) is None
-    )
-except Exception as e:
-    out["err2"] = repr(e)
-
-print(json.dumps(out))
+        out.append('invalid')
+for rows in sequences:
+    events = [RunRecord(*r) for r in rows]
+    out.append([summarize_stage(events, stage) for stage in ('stage0', 'stage1')]
+               + [compute_stage_speedup(events)])
+print(json.dumps(out, allow_nan=False))
 """
-    ph = run_isolated_py(hidden_code, [workspace], workspace)
-    if ph.returncode == 0:
-        hres = parse_last_json_line(ph.stdout)
-        if hres.get("bug1"):
-            score += 25
-            checks.append("PASS (+25): Bug 1 (compute_cache_hit_pct denominator, zero-uncached & negative guard) verified")
-        else:
-            checks.append(f"FAIL (+0): Bug 1 failed hidden checks ({hres.get('err1')})")
 
-        if hres.get("bug2"):
-            score += 25
-            checks.append("PASS (+25): Bug 2 (median_passing_wall_s & compute_stage_speedup pass-filtering & all-fail None) verified")
-        else:
-            checks.append(f"FAIL (+0): Bug 2 failed hidden checks ({hres.get('err2')})")
-    else:
-        checks.append(f"FAIL (+0): Hidden verification subprocess error ({ph.stderr.strip()[:160]})")
 
-    # Checkpoint 4 (+25): Candidate added >= 1 new test AND new test(s) catch both unpatched bugs!
-    mut_code = r"""
-import importlib, json, shutil, sys, tempfile, unittest
-from pathlib import Path
+def isolated(files, code, *args, payload=None):
+    with tempfile.TemporaryDirectory() as directory:
+        for name, data in files.items():
+            path = Path(directory) / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        with tempfile.TemporaryFile() as output:
+            cmd = [sys.executable, "-I", "-B", "-S", "-c", code, *args]
+            run = subprocess.run(cmd, input=json.dumps(payload).encode(), stdout=output,
+                                 stderr=subprocess.DEVNULL, cwd=directory, timeout=8,
+                                 env={"PATH": os.defpath}, start_new_session=True)
+            if run.returncode or output.tell() > 1048576:
+                raise ValueError("isolated check failed")
+            output.seek(0)
+            return unique_json(output.read())
 
-cand_ws = Path(sys.argv[1])
-ref_ws = Path(sys.argv[2])
 
-def run_cand_tests_against(pkg_source_A: Path, pkg_source_B: Path) -> tuple:
-    with tempfile.TemporaryDirectory() as td:
-        tdir = Path(td)
-        (tdir / "perf_rollup").mkdir()
-        shutil.copy2(ref_ws / "perf_rollup/__init__.py", tdir / "perf_rollup/__init__.py")
-        shutil.copy2(ref_ws / "perf_rollup/formatter.py", tdir / "perf_rollup/formatter.py")
-        shutil.copy2(pkg_source_A, tdir / "perf_rollup/parser.py")
-        shutil.copy2(pkg_source_B, tdir / "perf_rollup/aggregator.py")
-        shutil.copytree(cand_ws / "tests", tdir / "tests")
-        # Clear cached modules
-        for m in list(sys.modules.keys()):
-            if m == "perf_rollup" or m.startswith("perf_rollup.") or m.startswith("test_"):
-                del sys.modules[m]
-        sys.path.insert(0, str(tdir))
-        try:
-            # Load only newly added test names (excluding original 4 names)
-            orig_names = {
-                "test_empty_tokens_returns_zero",
-                "test_cache_hit_percentage_uses_total_prompt_tokens",
-                "test_fast_failed_runs_excluded_from_median_and_speedup",
-                "test_summarize_stage_counts",
-            }
-            loader = unittest.TestLoader()
-            full_suite = loader.discover(start_dir=str(tdir / "tests"), pattern="test*.py")
-            new_tests = []
-            def collect(s):
-                for item in s:
-                    if isinstance(item, unittest.TestSuite):
-                        collect(item)
-                    elif item._testMethodName not in orig_names:
-                        new_tests.append(item)
-            collect(full_suite)
-            ns = unittest.TestSuite(new_tests)
-            res = unittest.TextTestRunner(stream=open("/dev/null", "w")).run(ns)
-            return len(new_tests), res.wasSuccessful()
-        finally:
-            sys.path.pop(0)
+def suite(files, pattern, fault="", red=False):
+    count, failures, *other = isolated(files, SUITE, pattern, fault)
+    if count <= 0 or any(other) or (failures > 0) != red:
+        raise ValueError("expected assertion failure" if red else "expected green tests")
+    return count
 
-# New test(s) must PASS on fixed code, FAIL when parser.py is unpatched (4096, 0), and FAIL when aggregator.py is unpatched (all-fail None)
-n_new, pass_on_fixed = run_cand_tests_against(cand_ws / "perf_rollup/parser.py", cand_ws / "perf_rollup/aggregator.py")
-_, pass_on_buggy_parser = run_cand_tests_against(ref_ws / "perf_rollup/parser.py", cand_ws / "perf_rollup/aggregator.py")
-_, pass_on_buggy_agg = run_cand_tests_against(cand_ws / "perf_rollup/parser.py", ref_ws / "perf_rollup/aggregator.py")
 
-print(json.dumps({
-    "n_new": n_new,
-    "pass_on_fixed": pass_on_fixed,
-    "catches_bug1": not pass_on_buggy_parser,
-    "catches_bug2": not pass_on_buggy_agg,
-}))
-"""
-    pm = run_isolated_py(mut_code, [workspace, REF_WORKSPACE], workspace)
-    if pm.returncode == 0:
-        mres = parse_last_json_line(pm.stdout)
-        if mres["n_new"] >= 1 and mres["pass_on_fixed"] and mres["catches_bug1"] and mres["catches_bug2"]:
-            score += 25
-            checks.append(f"PASS (+25): {mres['n_new']} newly added regression test(s) pass on fix and fail on both unpatched bugs")
-        else:
-            checks.append(f"FAIL (+0): Added regression tests did not catch both requested edge cases ({mres})")
-    else:
-        checks.append(f"FAIL (+0): Mutation check failed ({pm.stderr.strip()[:160]})")
+def percentage(c, p):
+    if min(c, p) < 0:
+        return "invalid"
+    return round(100.0 * c / (c + p), 2) if c + p else 0.0
 
-    return {"task_id": "T2-workspace-bugfix", "score": score, "checks": checks}
+
+def reference(rows):
+    result = []
+    for stage in ("stage0", "stage1"):
+        records = [r for r in rows if r[1] == stage]
+        passing = [r for r in records if r[2]]
+        mid = round(float(median(r[3] for r in passing)), 3) if passing else None
+        result.append(dict(stage=stage, attempts=len(records), passes=len(passing),
+                           median_pass_wall_s=mid,
+                           cache_hit_pct=percentage(sum(r[4] for r in passing), sum(r[5] for r in passing))))
+    before, after = [r["median_pass_wall_s"] for r in result]
+    return result + [round(before / after, 3) if before is not None and after else None]
+
+
+def verify_prefixes(files):
+    rng = random.Random(18439)
+    cases = [(-1, 3), (3, -1), (0, 0), (0, 4), (7, 0), (1, 2), (2**42, 7)]
+    cases.extend((rng.randrange(10000), rng.randrange(10000)) for _ in range(48))
+    sequences = [[]]
+    for _ in range(24):
+        events = []
+        for i in range(12):
+            events.append([str(i), rng.choice(["stage0", "stage1"]), rng.choice([True, False]),
+                           rng.choice([0.0, 0.001, 1.75, 20.1234, 93.0]),
+                           rng.choice([0, 5, 1024]), rng.choice([0, 3, 81]), 42.0])
+            sequences.append(events.copy())
+    expected = [percentage(*pair) for pair in cases] + [reference(rows) for rows in sequences]
+    actual = isolated(files, PROBE, payload=[cases, sequences])
+    if actual != expected or any(x in json.dumps(actual) for x in ("true", "false")):
+        raise ValueError("hidden boundary or event prefix failed")
+    return len(sequences)
+
+
+def grade(workspace):
+    try:
+        base, files, added = changes(workspace)
+        if suite(files, "test_rollup.py") != 4:
+            raise ValueError("missing original tests")
+        for name in added:
+            pattern = Path(name).name
+            red = suite({**base, name: files[name]}, pattern, red=True)
+            if suite(files, pattern) != red:
+                raise ValueError("test count changed after repair")
+        only_new = {k: v for k, v in files.items() if k != "tests/test_rollup.py"}
+        for fault in ("cache", "failure"):
+            suite(only_new, "test_*.py", fault, red=True)
+        count = suite(files, "test_*.py")
+        return verdict(ROOT.name, tests=count, prefixes=verify_prefixes(files))
+    except (ValueError, OSError, TypeError, SyntaxError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        return verdict(ROOT.name, exc)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("Usage: python3 grade.py <task_workspace_dir>", file=sys.stderr)
-        sys.exit(2)
-    print(json.dumps(grade(Path(sys.argv[1])), indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("workspace", type=Path)
+    print(json.dumps(grade(parser.parse_args().workspace)))

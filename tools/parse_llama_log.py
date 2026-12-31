@@ -16,6 +16,8 @@ Keyed strictly by (slot_id, task_id) across native llama-server log lines:
 import argparse
 import json
 import re
+import statistics
+import math
 import sys
 from collections import OrderedDict
 from pathlib import Path
@@ -63,6 +65,7 @@ def parse_log(
     skip_warmup: int = 0,
     exclude_task_ids: Optional[Set[int]] = None,
     aux_task_ids: Optional[Set[int]] = None,
+    client: Optional[dict] = None,
 ) -> Dict[str, object]:
     exclude_ids = exclude_task_ids or set()
     explicit_aux_ids = aux_task_ids
@@ -76,8 +79,7 @@ def parse_log(
     full_gpu_offload = bool(offloads) and all(b > 0 and a == b for a, b in offloads)
     rocm_verified = (
         bool(devices)
-        and any(d.upper().startswith("ROCM") for d in devices)
-        and not any(d.upper().startswith("VULKAN") for d in devices)
+        and all(d.upper() == "ROCM0" for d in devices)
         and full_gpu_offload
     )
 
@@ -131,6 +133,8 @@ def parse_log(
         m = RE_PROMPT_EVAL.search(line)
         if m:
             ent = get_entry(int(m.group(1)), int(m.group(2)))
+            if ent["prompt_ms"] is not None:
+                raise ValueError("duplicate prompt timing")
             ent["prompt_ms"] = float(m.group(3))
             ent["prompt_eval_tokens"] = int(m.group(4))
             continue
@@ -138,6 +142,8 @@ def parse_log(
         m = RE_EVAL.search(line)
         if m:
             ent = get_entry(int(m.group(1)), int(m.group(2)))
+            if ent["eval_ms"] is not None:
+                raise ValueError("duplicate decode timing")
             ent["eval_ms"] = float(m.group(3))
             ent["eval_tokens"] = int(m.group(4))
             continue
@@ -205,29 +211,38 @@ def parse_log(
         if is_short_isolated:
             candidate_aux_ids.append(tid)
 
-        if explicit_aux_ids is not None:
-            if tid in explicit_aux_ids:
-                r["role"] = "aux"
-                aux_reqs.append(r)
-            else:
-                r["role"] = "main"
-                main_reqs.append(r)
+        # Size is a review hint only. Exclude only client-confirmed helper IDs.
+        if tid in (explicit_aux_ids or set()):
+            r["role"] = "aux"
+            aux_reqs.append(r)
         else:
-            if is_short_isolated:
-                r["role"] = "aux_candidate"
-                aux_reqs.append(r)
-            else:
-                r["role"] = "main"
-                main_reqs.append(r)
+            r["role"] = "main"
+            main_reqs.append(r)
 
     sum_prompt_tok = sum(int(r["prompt_eval_tokens"]) for r in main_reqs)
     sum_prompt_ms = sum(float(r["prompt_ms"] or 0.0) for r in main_reqs)
     sum_eval_tok = sum(int(r["eval_tokens"]) for r in main_reqs)
-    sum_eval_ms = sum(float(r["eval_ms"] or 0.0) for r in main_reqs)
+    timed = [r for r in main_reqs if r["eval_tokens"] >= 2]
+    intervals = sum(r["eval_tokens"] - 1 for r in timed)
+    sum_eval_ms = sum(r["eval_ms"] for r in timed)
+    if any(not math.isfinite(r["eval_ms"]) or r["eval_ms"] <= 0 for r in timed):
+        raise ValueError("missing decode interval time")
+    # Native prompt evaluation time cannot establish client TTFT.
+    client = client or {}
+    waits = client.get("followup_ttft_s", [])
+    if not isinstance(waits, list) or len(waits) not in (0, 2):
+        raise ValueError("supply both T1 follow-ups together")
+    for v in waits + [client[k] for k in ("turn1_ttft_s", "post_test_wait_s", "vram_peak_mib") if k in client]:
+        if type(v) not in (float, int) or not math.isfinite(v) or v <= 0:
+            raise ValueError("invalid measured client or sensor value")
+    runs = client.get("runs_per_task", 1)
+    if type(runs) is not int or runs not in (1, 3):
+        raise ValueError("runs_per_task must be 1 or 3")
+
 
     follow_reqs = main_reqs[1:] if len(main_reqs) > 1 else []
     cache_hit_pct: Optional[float] = None
-    if follow_reqs and all(r["cache_tokens"] is not None for r in follow_reqs):
+    if follow_reqs and all(r["cache_verified"] for r in follow_reqs):
         follow_cache = sum(int(r["cache_tokens"]) for r in follow_reqs)
         follow_prompt = sum(int(r["prompt_eval_tokens"]) for r in follow_reqs)
         if (follow_cache + follow_prompt) > 0:
@@ -249,12 +264,22 @@ def parse_log(
         "aux_requests": len(aux_reqs),
         "incomplete_requests": incomplete_count,
         "candidate_aux_task_ids": candidate_aux_ids,
-        "role_attribution_mode": "explicit" if explicit_aux_ids is not None else ("auto_short_prompt_heuristic" if candidate_aux_ids else "all_main"),
+        "role_attribution_mode": "explicit" if explicit_aux_ids is not None else ("needs_review" if candidate_aux_ids else "all_main"),
         "total_prompt_eval_tokens": sum_prompt_tok,
         "total_eval_tokens": sum_eval_tok,
+        "decode_intervals": intervals,
+        "total_eval_ms": sum_eval_ms,
+        "total_prompt_ms": sum_prompt_ms,
+        "tpot_ms": round(sum_eval_ms / intervals, 6) if intervals else None,
+        "turn1_ttft_s": client.get("turn1_ttft_s"),
+        "median_turn2_plus_wait_s": statistics.median(waits) if waits else None,
+        "post_test_wait_s": client.get("post_test_wait_s"),
+        "vram_peak_mib": client.get("vram_peak_mib"),
+        "runs_per_task": runs,
+        "concurrency_1_2_4": client.get("concurrency_1_2_4"),
         "prefill_tok_per_s": round(sum_prompt_tok / (sum_prompt_ms / 1000.0), 2) if sum_prompt_ms > 0 else 0.0,
-        "decode_tok_per_s": round(sum_eval_tok / (sum_eval_ms / 1000.0), 2) if sum_eval_ms > 0 else 0.0,
-        "decode_effective_tok_per_s": round(sum_eval_tok / (sum_eval_ms / 1000.0), 2) if sum_eval_ms > 0 else 0.0,
+        "decode_tok_per_s": round(1000 * intervals / sum_eval_ms, 6) if intervals else None,
+        "decode_effective_tok_per_s": round(1000 * intervals / sum_eval_ms, 6) if intervals else None,
         "turn2_plus_cache_hit_pct": cache_hit_pct,
         "draft_accepted_tokens": tot_draft_acc,
         "draft_generated_tokens": tot_draft_gen,
@@ -266,6 +291,7 @@ def parse_log(
                 "role": r["role"],
                 "total_input_tokens": r["total_input_tokens"],
                 "cache_tokens": r["cache_tokens"],
+                "cache_verified": r["cache_verified"],
                 "prompt_eval_tokens": r["prompt_eval_tokens"],
                 "prompt_ms": r["prompt_ms"],
                 "eval_tokens": r["eval_tokens"],
@@ -284,6 +310,7 @@ def main() -> None:
     ap.add_argument("--skip-warmup", type=int, default=0, help="Number of initial warmup requests to skip")
     ap.add_argument("--exclude-task-ids", type=str, default="", help="Comma-separated task IDs to exclude (e.g., warmup)")
     ap.add_argument("--aux-task-ids", type=str, default=None, help="Comma-separated task IDs known to be auxiliary background calls")
+    ap.add_argument("--client", type=Path, help="Optional measured per-session client and sensor JSON")
     args = ap.parse_args()
 
     if not args.log.is_file():
@@ -296,6 +323,7 @@ def main() -> None:
         skip_warmup=args.skip_warmup,
         exclude_task_ids=parse_id_set(args.exclude_task_ids),
         aux_task_ids=aux_set,
+        client=json.loads(args.client.read_bytes()) if args.client else None,
     )
     print(json.dumps(summary, indent=2))
 

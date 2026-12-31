@@ -1,10 +1,5 @@
-Inspect the `perf_rollup` Python package and `tests/test_rollup.py` in the current workspace.
+Maintain the small perf_rollup package in this directory. Read the source and reproduce the failure with python3 -B -m unittest discover -s tests -v. Keep the public API, rounding rules and all original tests intact.
 
-1. Run `python3 -m unittest discover -s tests -v` to observe the current test failures.
-2. Fix the bugs in `perf_rollup/` so that:
-   - `compute_cache_hit_pct(cache_tokens, prompt_eval_tokens)` computes `100.0 * cache_tokens / (cache_tokens + prompt_eval_tokens)` rounded to 2 decimal places, safely handling `prompt_eval_tokens == 0` when `cache_tokens > 0` (`100.0%`) as well as `(0, 0)` (`0.0%`).
-   - `median_passing_wall_s` and `compute_stage_speedup` only include runs where `passed == True`, returning `None` when a stage has zero passing runs.
-3. Add at least one new unit test method in `tests/test_rollup.py` covering both:
-   - `compute_cache_hit_pct(4096, 0) == 100.0` (100% cache hit with zero uncached tokens), and
-   - `compute_stage_speedup` returning `None` when all runs in a stage failed (`passed == False`).
-4. Re-run `python3 -m unittest discover -s tests -v` until all tests pass, then briefly summarize what you changed.
+The cache percentage is the share of total input served from cache. Return zero for an empty input, 100 percent for a fully cached nonempty input and reject negative counts. Only successful runs contribute to median times, speedup and pooled cache percentages. Keep failures in the attempt count. A stage with no passes has no median. A missing median or a nonpositive denominator means no speedup.
+
+Edit only perf_rollup/parser.py and perf_rollup/aggregator.py. Leave the CSV loader unchanged. Add a new tests/test_*.py file with unittest assertions covering both a fully cached input and a stage with only failures. The new suite must demonstrate a wrong answer on the original implementation by assertion, without depending on a crash. Cover a mixed passing and failing sequence as needed. Run the full suite again and summarize the fix and result. Use only the Python standard library. Stay in this directory and do not use network, subprocesses from the package, dynamic code or test hooks.

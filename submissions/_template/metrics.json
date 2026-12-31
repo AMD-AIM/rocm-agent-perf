@@ -1,8 +1,8 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "submission_id": "harness__model__llamacpp__w7900d",
   "submitted_at": "2026-12-30",
-  "submitter": "@your-handle",
+  "submitter": "anonymous",
   "harness": {
     "id": "harness",
     "display_name": "Harness Name",
@@ -19,9 +19,7 @@
     "hf_revision": "commit-sha",
     "weight_sha256": [
       "sha256-hex"
-    ],
-    "mtp_draft_quant": null,
-    "mtp_draft_sha256": null
+    ]
   },
   "hardware_and_engine": {
     "gpu_id": "w7900d",
@@ -39,43 +37,143 @@
   "suite": "standard-v1",
   "runs_per_task": 1,
   "stage0": {
-    "server_flags": "-dev ROCm0 -ngl 99 --jinja -c 32768 -np 1 -b 512 -ub 128 -fa off --cache-ram 0 --lazy-mode auto -lv 4",
+    "server_flags": "-dev ROCm0 -ngl 99 --jinja --lazy-mode auto -c 32768 -np 1 -b 2048 -ub 512 --cache-ram 0 -ctk f16 -ctv f16 -t 8 -tb 8 -lv 4 --log-timestamps -fa off",
     "task_scores": {
-      "T1-spec-review-qa": 0.0,
-      "T2-workspace-bugfix": 0.0,
-      "T3-log-triage-brief": 0.0
+      "T1-spec-review-qa": null,
+      "T2-workspace-bugfix": null,
+      "T3-log-triage-brief": null
     },
-    "mean_task_score": 0.0,
-    "total_e2e_wall_s": 0.0,
+    "mean_task_score": null,
+    "total_e2e_wall_s": null,
     "median_turn2_plus_wait_s": null,
-    "prefill_tok_per_s": 0.0,
-    "decode_tok_per_s": 0.0,
+    "prefill_tok_per_s": null,
+    "decode_tok_per_s": null,
     "turn2_plus_cache_hit_pct": null,
-    "main_requests": 0,
-    "aux_requests": 0,
-    "vram_peak_mib": 0
+    "main_requests": null,
+    "aux_requests": null,
+    "vram_peak_mib": null,
+    "turn1_ttft_s": null,
+    "tpot_ms": null,
+    "followup_wait_s": null,
+    "post_test_wait_s": null,
+    "attempts": {
+      "T1-spec-review-qa": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "turn1_ttft_s": null,
+          "followup_ttft_s": [
+            null,
+            null
+          ]
+        }
+      ],
+      "T2-workspace-bugfix": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "post_test_wait_s": null
+        }
+      ],
+      "T3-log-triage-brief": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "body_tokens": null,
+          "decode_intervals": null,
+          "decode_s": null
+        }
+      ]
+    }
   },
   "stage1": {
-    "server_flags": "-dev ROCm0 -ngl 99 --jinja -c 65536 -np 2 -b 2048 -ub 512 -fa on --cache-ram 4096 --lazy-mode auto -lv 4",
+    "server_flags": "-dev ROCm0 -ngl 99 --jinja --lazy-mode auto -c 32768 -np 1 -b 2048 -ub 512 --cache-ram 0 -ctk f16 -ctv f16 -t 8 -tb 8 -lv 4 --log-timestamps -fa on",
     "task_scores": {
-      "T1-spec-review-qa": 0.0,
-      "T2-workspace-bugfix": 0.0,
-      "T3-log-triage-brief": 0.0
+      "T1-spec-review-qa": null,
+      "T2-workspace-bugfix": null,
+      "T3-log-triage-brief": null
     },
-    "mean_task_score": 0.0,
-    "total_e2e_wall_s": 0.0,
+    "mean_task_score": null,
+    "total_e2e_wall_s": null,
     "median_turn2_plus_wait_s": null,
-    "prefill_tok_per_s": 0.0,
-    "decode_tok_per_s": 0.0,
+    "prefill_tok_per_s": null,
+    "decode_tok_per_s": null,
     "turn2_plus_cache_hit_pct": null,
-    "mtp_acceptance_pct": null,
-    "main_requests": 0,
-    "aux_requests": 0,
-    "vram_peak_mib": 0
+    "main_requests": null,
+    "aux_requests": null,
+    "vram_peak_mib": null,
+    "turn1_ttft_s": null,
+    "tpot_ms": null,
+    "followup_wait_s": null,
+    "post_test_wait_s": null,
+    "attempts": {
+      "T1-spec-review-qa": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "turn1_ttft_s": null,
+          "followup_ttft_s": [
+            null,
+            null
+          ]
+        }
+      ],
+      "T2-workspace-bugfix": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "post_test_wait_s": null
+        }
+      ],
+      "T3-log-triage-brief": [
+        {
+          "score": null,
+          "wall_s": null,
+          "interaction": null,
+          "vram_peak_mib": null,
+          "aux_task_ids": [],
+          "body_tokens": null,
+          "decode_intervals": null,
+          "decode_s": null
+        }
+      ]
+    }
   },
   "comparison": {
-    "e2e_speedup_x": 1.0,
+    "e2e_speedup_x": null,
     "turn2_wait_speedup_x": null,
-    "decode_speedup_x": 1.0
+    "decode_speedup_x": null
+  },
+  "ubatch_fallback": null,
+  "concurrency_1_2_4": null,
+  "tasks_lock_sha256": "d4bfdaf9bddfe93de231d47d526ddfe6391c637e296c784bf705c659b714d5cd",
+  "references": {
+    "T1-spec-review-qa": {
+      "wall_s": null,
+      "wait_s": null
+    },
+    "T2-workspace-bugfix": {
+      "wall_s": null,
+      "wait_s": null
+    },
+    "T3-log-triage-brief": {
+      "wall_s": null,
+      "report_tok_per_s": null
+    }
   }
 }

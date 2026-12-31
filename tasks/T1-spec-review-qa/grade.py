@@ -1,127 +1,52 @@
 #!/usr/bin/env python3
-"""Deterministic 0-100 grader (4 x 25 checkpoints) for Task T1-spec-review-qa."""
+"""Verify three independent final messages from the same conversation."""
 
+import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-EXPECTED_PROFILES = {
-    "Profile-Alpha": {"ubatch": 512, "fa": "on", "slots": 1, "cache_ram_mib": 0, "max_ttft_ms": 600, "active_bulletin": "HB-2026-01"},
-    "Profile-Bravo": {"ubatch": 512, "fa": "on", "slots": 2, "cache_ram_mib": 0, "max_ttft_ms": 350, "active_bulletin": "None"},
-    "Profile-Charlie": {"ubatch": 256, "fa": "on", "slots": 1, "cache_ram_mib": 0, "max_ttft_ms": 650, "active_bulletin": "HB-2026-05"},
-    "Profile-Delta": {"ubatch": 256, "fa": "on", "slots": 1, "cache_ram_mib": 0, "max_ttft_ms": 500, "active_bulletin": "None"},
-    "Profile-Echo": {"ubatch": 256, "fa": "on", "slots": 2, "cache_ram_mib": 4096, "max_ttft_ms": 400, "active_bulletin": "HB-2026-04"},
-    "Profile-Foxtrot": {"ubatch": 256, "fa": "on", "slots": 1, "cache_ram_mib": 2048, "max_ttft_ms": 700, "active_bulletin": "None"},
-}
-EXPECTED_KEYS = {"ubatch", "fa", "slots", "cache_ram_mib", "max_ttft_ms", "active_bulletin"}
-EXPECTED_UNPROTECTED = {"Profile-Alpha", "Profile-Charlie", "Profile-Delta"}
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from grading import regular, snapshot, unique_json, verdict, visible
+
+EXPECTED = [
+    {"rows": [["A", 3, 8, 7], ["B", 8, 6, 9], ["C", 14, 12, 4],
+              ["D", 20, 7, 8], ["E", 27, 11, 6], ["F", 35, 3, 5]],
+     "total_ms": 39, "decision": "SWITCH"},
+    {"B_initial_wait_ms": 14, "E_initial_backlog": 21, "sections": [8, 27]},
+    {"correction": "R7", "E_final_wait_ms": 12, "total_ms": 45, "peak_backlog": 12, "decision": "HOLD"},
+]
 
 
-def is_exact_int(val, target: int) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool) and val == target
+def check(turns):
+    if not isinstance(turns, list) or len(turns) != 3:
+        raise ValueError("exactly three final messages required")
+    for i, (raw, expected) in enumerate(zip(turns, EXPECTED), 1):
+        text = visible(raw)
+        block = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+        data = unique_json(block[1] if block else text)
+        # Canonical JSON distinguishes integers from booleans and floating point answers.
+        if json.dumps(data, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise ValueError(f"incorrect or ambiguous response on turn {i}")
 
 
-def grade(workspace: Path) -> dict:
-    brief = workspace / "review_brief.md"
-    score = 0
-    checks = []
-
-    if not brief.is_file():
-        return {"task_id": "T1-spec-review-qa", "score": 0, "checks": ["FAIL: review_brief.md not found"]}
-
-    text = brief.read_text(encoding="utf-8", errors="replace")
-    blocks = re.findall(r"```json\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
-    if not blocks:
-        return {"task_id": "T1-spec-review-qa", "score": 0, "checks": ["FAIL: review_brief.md missing fenced JSON block"]}
-
-    # Strictly parse ONLY the final fenced JSON block
+def grade(workspace, answers=None):
     try:
-        payload = json.loads(blocks[-1])
-    except json.JSONDecodeError as exc:
-        return {"task_id": "T1-spec-review-qa", "score": 0, "checks": [f"FAIL: final JSON block invalid ({exc})"]}
-
-    prose = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
-    table_rows_with_profiles = sum(
-        1 for line in prose.splitlines() if "|" in line and any(p in line for p in EXPECTED_PROFILES)
-    )
-    mentions_slot_remedy = bool(re.search(r"(-np\s*2|parallel_slots\s*>=\s*2|2\s+slots|two\s+slots)", prose, re.IGNORECASE))
-    mentions_ram_remedy = bool(re.search(r"(--cache-ram\s*2048|cache_ram_mib\s*>=\s*2048|2048\s*MiB)", prose, re.IGNORECASE))
-
-    # Checkpoint 1 (+25): Complete 6-profile Markdown table + both WG-CACHE-01 remedies + valid JSON structure
-    if (
-        isinstance(payload, dict)
-        and isinstance(payload.get("profiles"), dict)
-        and table_rows_with_profiles >= 6
-        and mentions_slot_remedy
-        and mentions_ram_remedy
-    ):
-        score += 25
-        checks.append("PASS (+25): Markdown 6-profile table, both WG-CACHE-01 remedies, and final JSON block present")
-    else:
-        checks.append(
-            f"FAIL (+0): Missing 6-row Markdown table ({table_rows_with_profiles}/6) or WG-CACHE-01 remedies (slot={mentions_slot_remedy}, ram={mentions_ram_remedy})"
-        )
-
-    profs = payload.get("profiles", {}) if isinstance(payload.get("profiles"), dict) else {}
-
-    # Checkpoint 2 (+25): Exact ubatch, fa, and active_bulletin across all 6 profiles
-    c2_ok = True
-    for name, exp in EXPECTED_PROFILES.items():
-        got = profs.get(name)
-        if not isinstance(got, dict) or set(got.keys()) != EXPECTED_KEYS:
-            c2_ok = False
-            break
-        if (
-            not is_exact_int(got.get("ubatch"), exp["ubatch"])
-            or not isinstance(got.get("fa"), str)
-            or got["fa"].strip().lower() != exp["fa"]
-            or not isinstance(got.get("active_bulletin"), str)
-            or got["active_bulletin"].strip() != exp["active_bulletin"]
-        ):
-            c2_ok = False
-            break
-    if c2_ok:
-        score += 25
-        checks.append("PASS (+25): All 6 profiles matched exact ubatch, fa, and active_bulletin precedence")
-    else:
-        checks.append("FAIL (+0): One or more profiles mismatched ubatch, fa, key set, or active_bulletin")
-
-    # Checkpoint 3 (+25): Exact integer slots, cache_ram_mib, and max_ttft_ms across all 6 profiles
-    c3_ok = True
-    for name, exp in EXPECTED_PROFILES.items():
-        got = profs.get(name)
-        if not isinstance(got, dict):
-            c3_ok = False
-            break
-        if (
-            not is_exact_int(got.get("slots"), exp["slots"])
-            or not is_exact_int(got.get("cache_ram_mib"), exp["cache_ram_mib"])
-            or not is_exact_int(got.get("max_ttft_ms"), exp["max_ttft_ms"])
-        ):
-            c3_ok = False
-            break
-    if c3_ok:
-        score += 25
-        checks.append("PASS (+25): All 6 profiles matched exact integer slots, cache_ram_mib, and max_ttft_ms")
-    else:
-        checks.append("FAIL (+0): One or more profiles mismatched integer slots, cache_ram_mib, or max_ttft_ms")
-
-    # Checkpoint 4 (+25): Exact unprotected_cache_profiles set & WG-CACHE-01 citation
-    raw_unprot = payload.get("unprotected_cache_profiles")
-    got_unprot = {str(x).strip() for x in raw_unprot} if isinstance(raw_unprot, list) else set()
-    rule_id = str(payload.get("guardrail_rule_id", "")).strip().upper()
-    if got_unprot == EXPECTED_UNPROTECTED and len(raw_unprot) == 3 and rule_id == "WG-CACHE-01":
-        score += 25
-        checks.append("PASS (+25): Identified exact unprotected profiles (Alpha, Charlie, Delta) and WG-CACHE-01")
-    else:
-        checks.append(f"FAIL (+0): Expected {sorted(EXPECTED_UNPROTECTED)} & WG-CACHE-01, got {sorted(got_unprot)} & {rule_id}")
-
-    return {"task_id": "T1-spec-review-qa", "score": score, "checks": checks}
+        files = snapshot(workspace)
+        raw = regular(answers) if answers else files.pop("answers.json")
+        if files != snapshot(ROOT / "workspace"):
+            raise ValueError("handbook or workspace changed")
+        check(unique_json(raw))
+        return verdict(ROOT.name, verified_turns=3)
+    except (ValueError, OSError, TypeError, KeyError, RuntimeError) as exc:
+        return verdict(ROOT.name, exc)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("Usage: python3 grade.py <task_workspace_dir>", file=sys.stderr)
-        sys.exit(2)
-    print(json.dumps(grade(Path(sys.argv[1])), indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("workspace", type=Path)
+    parser.add_argument("--answers", type=Path, help="JSON array of three captured final strings")
+    args = parser.parse_args()
+    print(json.dumps(grade(args.workspace, args.answers)))
